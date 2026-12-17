@@ -836,9 +836,16 @@ class TreasuryService {
             // Generate OR number
             $orNumber = !empty($payment['receipt_no']) ? $payment['receipt_no'] : $this->generateORNumber();
 
-            $fundCode = $payment['fund_code'] ?? $this->resolveFundCode($payment['fund_id'] ?? null);
+            $classified = CitizenPaymentService::classifyPaymentSource(
+                (string) ($payment['payment_source'] ?? $payment['payment_type'] ?? 'Online Payment'),
+                (string) ($payment['source_module'] ?? ''),
+                (string) ($payment['notes'] ?? '')
+            );
+            $fundCode = !empty($payment['fund_code']) ? $payment['fund_code'] : $classified['fund_code'];
             $payerName = $payment['citizen_name'] ?? $payment['taxpayer_name'] ?? 'Citizen';
             $revSource = $payment['payment_source'] ?? $payment['payment_type'] ?? 'Online Payment';
+            $deptTag = $classified['department'];
+            $keywordTag = $classified['keyword'];
 
             // Record in revenue collections
             $paymentMode = ($payment['payment_gateway'] ?? $payment['payment_method'] ?? 'gcash') === 'maya' ? 'maya' : 'gcash';
@@ -850,7 +857,7 @@ class TreasuryService {
                 'fund_code'      => $fundCode,
                 'amount'         => $payment['amount'],
                 'payment_mode'   => $paymentMode,
-                'collected_by'   => 'Online Payment System',
+                'collected_by'   => 'Online Payment (' . $deptTag . ')',
             ]);
 
             // Update fund balance & record Money IN in ledger
@@ -866,11 +873,11 @@ class TreasuryService {
                     'transaction_type' => 'online_payment',
                     'reference_no'     => $orNumber,
                     'counterparty'     => $payerName,
-                    'description'      => $revSource . ' via ' . strtoupper($paymentMode) . ' (Ref: ' . $paymentReference . ')',
+                    'description'      => '[' . $deptTag . ' · ' . $keywordTag . '] ' . $revSource . ' via ' . strtoupper($paymentMode) . ' (Ref: ' . $paymentReference . ')',
                     'amount'           => $amount,
                     'balance_before'   => $balanceBefore,
                     'balance_after'    => $newBalance,
-                    'performed_by'     => 'Online Payment System',
+                    'performed_by'     => 'Online Payment (' . $deptTag . ')',
                 ]);
             }
 

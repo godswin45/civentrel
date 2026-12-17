@@ -74,7 +74,19 @@ class CitizenPaymentService {
             $referenceNo = $this->generateReferenceNo();
             $receiptNo = $this->generateReceiptNo();
             
-            // 7. Prepare payment record
+            // 7. Auto-classify originating department, purpose keyword, and target fund
+            $rawDept = trim((string) ($input['source_module'] ?? $input['department'] ?? $input['department_name'] ?? ''));
+            $rawNotes = trim((string) ($input['notes'] ?? ''));
+            $rawKeyword = trim((string) ($input['keyword'] ?? $input['purpose_keyword'] ?? ''));
+            $classification = self::classifyPaymentSource((string) $input['payment_type'], $rawDept, $rawNotes, $rawKeyword);
+            $storedNotes = $rawNotes;
+            if ($rawKeyword !== '' && stripos($storedNotes, $rawKeyword) === false) {
+                $storedNotes = $storedNotes !== ''
+                    ? "[Keyword: {$rawKeyword}] {$storedNotes}"
+                    : "[Keyword: {$rawKeyword}]";
+            }
+
+            // 8. Prepare payment record
             $paymentData = [
                 'payment_reference' => $this->generatePaymentReference(),
                 'transaction_id' => $transactionId,
@@ -85,18 +97,18 @@ class CitizenPaymentService {
                 'taxpayer_name' => trim($input['taxpayer_name'] ?? ''),
                 'account_number' => trim($input['account_number'] ?? ''),
                 'email' => strtolower(trim($input['email'] ?? '')),
-                'payment_type' => $input['payment_type'],
-                'payment_source' => $input['payment_type'],
-                'source_module' => $input['source_module'] ?? 'Unknown Module',
+                'payment_type' => trim((string) $input['payment_type']),
+                'payment_source' => trim((string) $input['payment_type']),
+                'source_module' => $classification['department'],
                 'application_id' => $input['application_id'] ?? null,
-                'fund_id' => $this->resolveFundId($input['payment_type'], $input['source_module'] ?? ''),
-                'fund_code' => $this->resolveFundCode($input['payment_type'], $input['source_module'] ?? ''),
+                'fund_id' => $classification['fund_id'],
+                'fund_code' => $classification['fund_code'],
                 'amount' => $amount,
                 'service_fee' => $serviceFee,
                 'total_amount' => $totalAmount,
                 'payment_gateway' => strtolower($input['payment_method'] ?? 'gcash'),
                 'payment_method' => strtolower($input['payment_method'] ?? 'gcash'),
-                'notes' => trim($input['notes'] ?? ''),
+                'notes' => $storedNotes,
                 'source' => $input['source'] ?? 'civentral-apps',
                 'municipality_code' => $input['municipality_code'] ?? 'CAL-2026',
                 'idempotency_key' => $input['idempotency_key'] ?? null,
@@ -160,6 +172,11 @@ class CitizenPaymentService {
                         'reference_no' => $referenceNo,
                         'receipt_no' => null, // No receipt yet until paid
                         'status' => 'Pending',
+                        'department' => $classification['department'],
+                        'department_code' => $classification['department_code'],
+                        'purpose' => trim((string) $input['payment_type']),
+                        'keyword' => $classification['keyword'],
+                        'fund_code' => $classification['fund_code'],
                         'amount' => $amount,
                         'service_fee' => $serviceFee,
                         'total_amount' => $totalAmount,
@@ -369,53 +386,160 @@ class CitizenPaymentService {
     }
     
     /**
+     * Classify the originating department, purpose keyword, and target Treasury fund
+     * from payment_type, source_module/department, notes, and explicit keyword.
+     */
+    public static function classifyPaymentSource(
+        string $paymentType,
+        string $sourceModule = '',
+        string $notes = '',
+        string $explicitKeyword = ''
+    ): array {
+        $deptInput = trim($sourceModule);
+        if (strcasecmp($deptInput, 'Unknown Module') === 0) {
+            $deptInput = '';
+        }
+
+        $haystack = strtolower(trim($deptInput . ' ' . $paymentType . ' ' . $explicitKeyword . ' ' . $notes));
+
+        // Extract [Keyword: xxx] if previously embedded in notes
+        $keyword = trim($explicitKeyword);
+        if ($keyword === '' && preg_match('/\[Keyword:\s*([^\]]+)\]/i', $notes, $km)) {
+            $keyword = trim($km[1]);
+        }
+
+        $rules = [
+            [
+                'patterns' => ['real property', 'rpt', 'amilyar', 'assessor', 'tax dec', 'property tax', 'land tax', 'zoning', 'ptf'],
+                'department' => 'Assessor / Real Property',
+                'department_code' => 'ASSESSOR',
+                'keyword' => 'Real Property Tax',
+                'fund_id' => 'property_tax',
+                'fund_code' => 'PTF',
+            ],
+            [
+                'patterns' => ['business', 'bplo', 'mayor', 'permit', 'franchise', 'renewal', 'retirement', 'gross sales', 'bsf'],
+                'department' => 'Business Permits (BPLO)',
+                'department_code' => 'BPLO',
+                'keyword' => 'Business Tax & Permit',
+                'fund_id' => 'business',
+                'fund_code' => 'BSF',
+            ],
+            [
+                'patterns' => ['market', 'stall', 'vendor', 'palengke', 'pwesto', 'msf'],
+                'department' => 'Public Market Administration',
+                'department_code' => 'MARKET',
+                'keyword' => 'Market Stall Rental',
+                'fund_id' => 'market',
+                'fund_code' => 'MSF',
+            ],
+            [
+                'patterns' => ['transport', 'traffic', 'tricycle', 'toda', 'parking', 'towing', 'citation', 'violation', 'terminal', 'roads', 'drainage', 'rdf'],
+                'department' => 'Transport & Traffic',
+                'department_code' => 'TRANSPORT',
+                'keyword' => 'Transport & Traffic Fee',
+                'fund_id' => 'roads_drainage',
+                'fund_code' => 'RDF',
+            ],
+            [
+                'patterns' => ['health', 'sanitary', 'clinic', 'hospital', 'medical', 'vaccination', 'cemetery', 'hlth'],
+                'department' => 'Health & Sanitation',
+                'department_code' => 'HEALTH',
+                'keyword' => 'Health & Sanitary Fee',
+                'fund_id' => 'health',
+                'fund_code' => 'HLTH',
+            ],
+            [
+                'patterns' => ['building', 'engineering', 'engg', 'electrical', 'plumbing', 'occupancy', 'excavation', 'infrastructure', 'infra'],
+                'department' => 'Engineering & Building',
+                'department_code' => 'ENGG',
+                'keyword' => 'Building & Engineering Fee',
+                'fund_id' => 'infrastructure',
+                'fund_code' => 'INFRA',
+            ],
+            [
+                'patterns' => ['education', 'educ', 'school', 'scholarship', 'tuition', 'library', 'sef', 'edu'],
+                'department' => 'Education Office',
+                'department_code' => 'EDU',
+                'keyword' => 'Education / School Fee',
+                'fund_id' => 'education',
+                'fund_code' => 'EDU',
+            ],
+            [
+                'patterns' => ['civil', 'registry', 'birth', 'marriage', 'death certificate', 'lcr'],
+                'department' => 'Civil Registry',
+                'department_code' => 'CIVIL_REG',
+                'keyword' => 'Civil Registry Fee',
+                'fund_id' => 'general',
+                'fund_code' => 'GF',
+            ],
+            [
+                'patterns' => ['cedula', 'community tax', 'ctc', 'clearance', 'certification', 'treasury', 'general'],
+                'department' => 'City Treasury',
+                'department_code' => 'TREASURY',
+                'keyword' => 'Treasury / Cedula Fee',
+                'fund_id' => 'general',
+                'fund_code' => 'GF',
+            ],
+        ];
+
+        $matchedRule = null;
+        foreach ($rules as $rule) {
+            foreach ($rule['patterns'] as $pat) {
+                if (strpos($haystack, $pat) !== false) {
+                    $matchedRule = $rule;
+                    break 2;
+                }
+            }
+        }
+
+        if ($matchedRule) {
+            // Preserve custom department label if caller explicitly sent a non-generic one
+            $finalDept = $matchedRule['department'];
+            $finalCode = $matchedRule['department_code'];
+            if ($deptInput !== '' && strlen($deptInput) > 2 && !in_array(strtolower($deptInput), ['civentral-apps', 'online', 'web', 'mobile', 'unknown'], true)) {
+                $normalized = ucwords(str_replace(['_', '-'], ' ', strtolower($deptInput)));
+                // Use matched standard department if it matches closely, otherwise keep caller's clean department name
+                if (stripos($finalDept, $normalized) === false && stripos($normalized, $finalCode) === false) {
+                    $finalDept = $normalized;
+                    $finalCode = strtoupper(preg_replace('/[^A-Za-z0-9]+/', '_', $deptInput));
+                }
+            }
+
+            return [
+                'department'      => $finalDept,
+                'department_code' => $finalCode,
+                'keyword'         => $keyword !== '' ? $keyword : $matchedRule['keyword'],
+                'fund_id'         => $matchedRule['fund_id'],
+                'fund_code'       => $matchedRule['fund_code'],
+            ];
+        }
+
+        $fallbackDept = ($deptInput !== '' && !in_array(strtolower($deptInput), ['civentral-apps', 'online', 'web', 'mobile'], true))
+            ? ucwords(str_replace(['_', '-'], ' ', strtolower($deptInput)))
+            : 'City Treasury';
+
+        return [
+            'department'      => $fallbackDept,
+            'department_code' => strtoupper(preg_replace('/[^A-Za-z0-9]+/', '_', $fallbackDept)),
+            'keyword'         => $keyword !== '' ? $keyword : (trim($paymentType) !== '' ? trim($paymentType) : 'General Fee'),
+            'fund_id'         => 'general',
+            'fund_code'       => 'GF',
+        ];
+    }
+
+    /**
      * Resolve fund ID from payment type and source module
      */
     private function resolveFundId(string $paymentType, string $sourceModule = ''): string {
-        $type = strtolower($paymentType . ' ' . $sourceModule);
-        
-        if (strpos($type, 'property') !== false || strpos($type, 'zoning') !== false) {
-            return 'property_tax';
-        }
-        if (strpos($type, 'business') !== false || strpos($type, 'franchise') !== false || strpos($type, 'building') !== false) {
-            return 'business';
-        }
-        if (strpos($type, 'market') !== false) {
-            return 'market';
-        }
-        if (strpos($type, 'scholarship') !== false || strpos($type, 'education') !== false) {
-            return 'sef';
-        }
-        if (strpos($type, 'cemetery') !== false || strpos($type, 'parks') !== false || strpos($type, 'facility') !== false || strpos($type, 'water') !== false) {
-            return 'eef';
-        }
-        
-        return 'general';
+        return self::classifyPaymentSource($paymentType, $sourceModule)['fund_id'];
     }
     
     /**
      * Resolve fund code from payment type and source module
      */
     private function resolveFundCode(string $paymentType, string $sourceModule = ''): string {
-        $type = strtolower($paymentType . ' ' . $sourceModule);
-        
-        if (strpos($type, 'property') !== false || strpos($type, 'zoning') !== false) {
-            return 'PTF';
-        }
-        if (strpos($type, 'business') !== false || strpos($type, 'franchise') !== false || strpos($type, 'building') !== false) {
-            return 'BSF';
-        }
-        if (strpos($type, 'market') !== false) {
-            return 'MSF';
-        }
-        if (strpos($type, 'scholarship') !== false || strpos($type, 'education') !== false) {
-            return 'SEF';
-        }
-        if (strpos($type, 'cemetery') !== false || strpos($type, 'parks') !== false || strpos($type, 'facility') !== false || strpos($type, 'water') !== false) {
-            return 'EEF';
-        }
-        
-        return 'GF';
+        return self::classifyPaymentSource($paymentType, $sourceModule)['fund_code'];
     }
     
     /**
@@ -450,12 +574,22 @@ class CitizenPaymentService {
      * Format payment response
      */
     private function formatPaymentResponse(array $payment): array {
+        $classified = self::classifyPaymentSource(
+            (string) ($payment['payment_type'] ?? $payment['payment_source'] ?? ''),
+            (string) ($payment['source_module'] ?? ''),
+            (string) ($payment['notes'] ?? '')
+        );
         return [
             'id' => isset($payment['id']) ? (int) $payment['id'] : null,
             'transaction_id' => $payment['transaction_id'] ?? null,
             'payment_reference' => $payment['payment_reference'] ?? null,
             'reference_no' => $payment['reference_no'] ?? null,
             'receipt_no' => $payment['receipt_no'] ?? null,
+            'department' => $classified['department'],
+            'department_code' => $classified['department_code'],
+            'purpose' => $payment['payment_type'] ?? ($payment['payment_source'] ?? null),
+            'keyword' => $classified['keyword'],
+            'fund_code' => $payment['fund_code'] ?? $classified['fund_code'],
             'payment_type' => $payment['payment_type'] ?? null,
             'payment_method' => $payment['payment_method'] ?? null,
             'status' => ($payment['status'] ?? '') === 'completed' ? 'Paid' : ucfirst((string) ($payment['status'] ?? 'processing')),
@@ -512,12 +646,22 @@ class CitizenPaymentService {
         }
         
         $payment = $results[0];
+        $classified = self::classifyPaymentSource(
+            (string) ($payment['payment_type'] ?? $payment['payment_source'] ?? ''),
+            (string) ($payment['source_module'] ?? ''),
+            (string) ($payment['notes'] ?? '')
+        );
         return [
             'id' => (int) ($payment['id'] ?? 0),
             'transaction_id' => $payment['transaction_id'],
             'payment_reference' => $payment['payment_reference'] ?? null,
             'reference_no' => $payment['reference_no'],
             'receipt_no' => $payment['receipt_no'],
+            'department' => $classified['department'],
+            'department_code' => $classified['department_code'],
+            'purpose' => $payment['payment_type'] ?? ($payment['payment_source'] ?? null),
+            'keyword' => $classified['keyword'],
+            'fund_code' => $payment['fund_code'] ?? $classified['fund_code'],
             'status' => $payment['status'] === 'completed' ? 'Paid' : ucfirst($payment['status']),
             'amount' => (float) $payment['amount'],
             'service_fee' => (float) $payment['service_fee'],

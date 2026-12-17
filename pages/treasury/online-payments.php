@@ -41,6 +41,22 @@ try {
     $onlinePayments = [];
 }
 
+// Pre-classify each payment to identify Department & Purpose Keyword
+$departmentsSeen = [];
+foreach ($onlinePayments as &$p) {
+    $cls = \App\Services\CitizenPaymentService::classifyPaymentSource(
+        (string) ($p['payment_type'] ?? $p['payment_source'] ?? ''),
+        (string) ($p['source_module'] ?? ''),
+        (string) ($p['notes'] ?? '')
+    );
+    $p['_department'] = $cls['department'];
+    $p['_keyword'] = $cls['keyword'];
+    $p['_fund_code'] = !empty($p['fund_code']) ? $p['fund_code'] : $cls['fund_code'];
+    $departmentsSeen[$cls['department']] = true;
+}
+unset($p);
+ksort($departmentsSeen);
+
 // Aggregate counts per status
 $statusCounts = ['completed' => 0, 'pending' => 0, 'processing' => 0, 'failed' => 0];
 foreach ($onlinePayments as $p) {
@@ -129,10 +145,18 @@ include __DIR__ . '/../../includes/sidebar.php';
             <!-- Search -->
             <div class="relative">
               <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
-              <input type="text" id="op-search" placeholder="Ref # or citizen…"
-                class="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg w-44 focus:ring-2 focus:ring-brand-medium/30 focus:border-brand-medium outline-none transition"
+              <input type="text" id="op-search" placeholder="Ref #, citizen, dept, keyword…"
+                class="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg w-52 focus:ring-2 focus:ring-brand-medium/30 focus:border-brand-medium outline-none transition"
                 oninput="filterPayments()">
             </div>
+            <!-- Department filter -->
+            <select id="op-dept" onchange="filterPayments()"
+              class="text-xs border border-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-brand-medium/30 outline-none transition bg-white text-slate-600">
+              <option value="">All departments</option>
+              <?php foreach (array_keys($departmentsSeen) as $deptOpt): ?>
+              <option value="<?= strtolower(htmlspecialchars($deptOpt)) ?>"><?= htmlspecialchars($deptOpt) ?></option>
+              <?php endforeach; ?>
+            </select>
             <!-- Status filter -->
             <select id="op-status" onchange="filterPayments()"
               class="text-xs border border-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-brand-medium/30 outline-none transition bg-white text-slate-600">
@@ -155,7 +179,8 @@ include __DIR__ . '/../../includes/sidebar.php';
               <tr class="text-left text-[10px] uppercase tracking-wider text-slate-400 bg-slate-50">
                 <th class="px-5 py-3 font-bold">Reference</th>
                 <th class="px-5 py-3 font-bold">Citizen</th>
-                <th class="px-5 py-3 font-bold">Type</th>
+                <th class="px-5 py-3 font-bold">Department</th>
+                <th class="px-5 py-3 font-bold">What It's For / Keyword</th>
                 <th class="px-5 py-3 font-bold">Amount</th>
                 <th class="px-5 py-3 font-bold">Gateway</th>
                 <th class="px-5 py-3 font-bold">Status</th>
@@ -175,14 +200,35 @@ include __DIR__ . '/../../includes/sidebar.php';
                   'failed'     => 'bg-red-100 text-red-700',
                   default      => 'bg-slate-100 text-slate-600',
                 };
+                $deptName = $p['_department'] ?? 'City Treasury';
+                $keywordName = $p['_keyword'] ?? '';
+                $purposeText = $p['payment_type'] ?? $p['payment_source'] ?? '—';
+                $fundBadge = $p['_fund_code'] ?? 'GF';
               ?>
               <tr class="op-row hover:bg-slate-50/60 transition"
                   data-ref="<?= strtolower(htmlspecialchars($p['payment_reference'] ?? '')) ?>"
                   data-citizen="<?= strtolower(htmlspecialchars($p['citizen_name'] ?? '')) ?>"
+                  data-dept="<?= strtolower(htmlspecialchars($deptName)) ?>"
+                  data-purpose="<?= strtolower(htmlspecialchars($purposeText . ' ' . $keywordName . ' ' . ($p['notes'] ?? ''))) ?>"
                   data-status="<?= $status ?>">
                 <td class="px-5 py-3 font-mono text-brand-dark font-bold"><?= htmlspecialchars($p['payment_reference'] ?? '—') ?></td>
                 <td class="px-5 py-3 font-semibold text-slate-700"><?= htmlspecialchars($p['citizen_name'] ?? '—') ?></td>
-                <td class="px-5 py-3 text-slate-500"><?= htmlspecialchars($p['payment_source'] ?? '—') ?></td>
+                <td class="px-5 py-3">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70 whitespace-nowrap">
+                    <i class="fa-solid fa-building text-[9px]"></i>
+                    <?= htmlspecialchars($deptName) ?>
+                  </span>
+                </td>
+                <td class="px-5 py-3">
+                  <div class="font-semibold text-slate-700"><?= htmlspecialchars($purposeText) ?></div>
+                  <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold">#<?= htmlspecialchars($keywordName) ?></span>
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[9px] font-mono font-bold"><?= htmlspecialchars($fundBadge) ?></span>
+                    <?php if (!empty($p['notes'])): ?>
+                    <span class="text-[10px] text-slate-400 truncate max-w-[160px]" title="<?= htmlspecialchars($p['notes']) ?>"><?= htmlspecialchars($p['notes']) ?></span>
+                    <?php endif; ?>
+                  </div>
+                </td>
                 <td class="px-5 py-3 font-mono font-bold text-slate-800"><?= $treasuryService->formatPeso($p['amount']) ?></td>
                 <td class="px-5 py-3 text-slate-500 uppercase text-[10px] font-bold"><?= htmlspecialchars($p['payment_gateway'] ?? '—') ?></td>
                 <td class="px-5 py-3">
@@ -223,7 +269,7 @@ include __DIR__ . '/../../includes/sidebar.php';
 
               <?php if (empty($onlinePayments)): ?>
               <tr>
-                <td colspan="9" class="px-5 py-14 text-center">
+                <td colspan="10" class="px-5 py-14 text-center">
                   <div class="flex flex-col items-center gap-3">
                     <div class="h-14 w-14 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center">
                       <i class="fa-solid fa-credit-card text-2xl text-slate-300"></i>
@@ -237,7 +283,7 @@ include __DIR__ . '/../../includes/sidebar.php';
 
               <!-- No-results row -->
               <tr id="op-no-results" class="hidden">
-                <td colspan="9" class="px-5 py-12 text-center">
+                <td colspan="10" class="px-5 py-12 text-center">
                   <div class="flex flex-col items-center gap-3">
                     <div class="h-14 w-14 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center">
                       <i class="fa-solid fa-filter-circle-xmark text-2xl text-slate-300"></i>
@@ -260,6 +306,7 @@ include __DIR__ . '/../../includes/sidebar.php';
 <script>
 function filterPayments() {
   const q      = document.getElementById('op-search').value.trim().toLowerCase();
+  const dept   = (document.getElementById('op-dept')?.value || '').toLowerCase();
   const status = document.getElementById('op-status').value.toLowerCase();
   const rows   = document.querySelectorAll('#op-tbody .op-row');
   const noRes  = document.getElementById('op-no-results');
@@ -268,15 +315,16 @@ function filterPayments() {
 
   let visible = 0;
   rows.forEach(r => {
-    const matchText   = !q      || r.dataset.ref.includes(q) || r.dataset.citizen.includes(q);
+    const matchText   = !q || r.dataset.ref.includes(q) || r.dataset.citizen.includes(q) || (r.dataset.dept || '').includes(q) || (r.dataset.purpose || '').includes(q);
+    const matchDept   = !dept || (r.dataset.dept || '') === dept;
     const matchStatus = !status || r.dataset.status === status;
-    const show        = matchText && matchStatus;
+    const show        = matchText && matchDept && matchStatus;
     r.classList.toggle('hidden', !show);
     if (show) visible++;
   });
 
   noRes.classList.toggle('hidden', visible > 0);
-  clear.classList.toggle('hidden', !q && !status);
+  clear.classList.toggle('hidden', !q && !dept && !status);
   badge.textContent = visible + ' record' + (visible !== 1 ? 's' : '');
   badge.className   = 'inline-flex items-center text-[10px] font-black px-2 py-0.5 rounded-full '
     + (visible === 0 ? 'bg-red-50 text-red-500' : 'bg-slate-100 text-slate-600');
@@ -284,6 +332,7 @@ function filterPayments() {
 
 function clearOPFilters() {
   document.getElementById('op-search').value = '';
+  if (document.getElementById('op-dept')) document.getElementById('op-dept').value = '';
   document.getElementById('op-status').value = '';
   filterPayments();
 }
