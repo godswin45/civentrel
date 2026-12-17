@@ -451,13 +451,19 @@ class CitizenPaymentService {
      */
     private function formatPaymentResponse(array $payment): array {
         return [
+            'id' => isset($payment['id']) ? (int) $payment['id'] : null,
             'transaction_id' => $payment['transaction_id'] ?? null,
+            'payment_reference' => $payment['payment_reference'] ?? null,
             'reference_no' => $payment['reference_no'] ?? null,
             'receipt_no' => $payment['receipt_no'] ?? null,
-            'status' => $payment['status'] === 'completed' ? 'Paid' : ucfirst($payment['status']),
-            'amount' => (float) $payment['amount'],
-            'service_fee' => (float) $payment['service_fee'],
-            'total_amount' => (float) $payment['total_amount']
+            'payment_type' => $payment['payment_type'] ?? null,
+            'payment_method' => $payment['payment_method'] ?? null,
+            'status' => ($payment['status'] ?? '') === 'completed' ? 'Paid' : ucfirst((string) ($payment['status'] ?? 'processing')),
+            'amount' => (float) ($payment['amount'] ?? 0),
+            'service_fee' => (float) ($payment['service_fee'] ?? 0),
+            'total_amount' => (float) ($payment['total_amount'] ?? 0),
+            'created_at' => $payment['created_at'] ?? null,
+            'settled_at' => $payment['settled_at'] ?? null,
         ];
     }
     
@@ -479,17 +485,27 @@ class CitizenPaymentService {
     }
     
     /**
-     * Get payment detail by transaction ID
+     * Get payment detail by transaction ID or payment reference
      */
-    public function getPaymentDetail(string $transactionId, int $citizenId): ?array {
+    public function getPaymentDetail(string $transactionId, int $citizenId = 0): ?array {
         if (!$this->db) {
             return null;
         }
-        
-        $results = $this->db->select('tr_online_payments',
-            ['transaction_id' => $transactionId, 'citizen_id' => $citizenId],
-            '*'
-        );
+
+        $where = ['transaction_id' => $transactionId];
+        if ($citizenId > 0) {
+            $where['citizen_id'] = $citizenId;
+        }
+        $results = $this->db->select('tr_online_payments', $where, '*');
+
+        // Fallback lookup by payment_reference or reference_no for cross-module verification
+        if (empty($results)) {
+            $whereRef = ['payment_reference' => $transactionId];
+            if ($citizenId > 0) {
+                $whereRef['citizen_id'] = $citizenId;
+            }
+            $results = $this->db->select('tr_online_payments', $whereRef, '*');
+        }
         
         if (empty($results)) {
             return null;
@@ -497,7 +513,9 @@ class CitizenPaymentService {
         
         $payment = $results[0];
         return [
+            'id' => (int) ($payment['id'] ?? 0),
             'transaction_id' => $payment['transaction_id'],
+            'payment_reference' => $payment['payment_reference'] ?? null,
             'reference_no' => $payment['reference_no'],
             'receipt_no' => $payment['receipt_no'],
             'status' => $payment['status'] === 'completed' ? 'Paid' : ucfirst($payment['status']),
@@ -509,6 +527,7 @@ class CitizenPaymentService {
             'taxpayer_name' => $payment['taxpayer_name'],
             'account_number' => $payment['account_number'],
             'email' => $payment['email'],
+            'citizen_id' => isset($payment['citizen_id']) ? (int) $payment['citizen_id'] : null,
             'created_at' => $payment['created_at'],
             'settled_at' => $payment['settled_at']
         ];

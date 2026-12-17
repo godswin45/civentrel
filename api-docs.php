@@ -562,12 +562,12 @@
     </div>
 
     <div class="alert-box alert-info">
-      <i class="fa-solid fa-circle-info alert-icon"></i>
-      <div><strong>Response Format:</strong> All endpoints return JSON with a top-level <code style="color:#58a6ff">status</code> field of either <code style="color:#3fb950">"success"</code> or <code style="color:#f85149">"error"</code>.</div>
+      <i class="fa-solid fa-plug-circle-check alert-icon"></i>
+      <div><strong>Direct Plug-and-Play Connection:</strong> No API key, whitelisting, or Treasury permission is required. Once your department sets the endpoint URL, it connects directly (<code style="color:#3fb950">Access-Control-Allow-Origin: *</code>).</div>
     </div>
-    <div class="alert-box alert-warning">
-      <i class="fa-solid fa-key alert-icon"></i>
-      <div><strong>Authentication:</strong> Budget API calls may require an <code style="color:#d29922">X-API-Key</code> header — ask the Treasury team for your module's key and always send it. Payment API calls must include the citizen's <code style="color:#d29922">citizen_user_id</code>.</div>
+    <div class="alert-box alert-info">
+      <i class="fa-solid fa-circle-info alert-icon"></i>
+      <div><strong>Response Format:</strong> All endpoints return JSON with a top-level <code style="color:#58a6ff">status</code> field of either <code style="color:#3fb950">"success"</code> or <code style="color:#f85149">"error"</code>. Payment requests simply pass <code style="color:#58a6ff">citizen_user_id</code> in the body.</div>
     </div>
   </header>
 
@@ -631,22 +631,19 @@ const API_GROUPS = [
       {
         method: 'GET',
         path: '/guide/authentication',
-        summary: 'How to Connect & Authenticate',
+        summary: 'How to Connect Directly (Zero Setup Required)',
         auth: false,
-        curlExample: `# No prior setup or whitelisting is needed.
-# The Treasury API is open to ALL modules on the CIVENTRAL platform.
+        curlExample: `# No API key, whitelisting, or Treasury permission needed!
+# Once your department configures the URL below, it connects directly.
 # CORS is fully open (Access-Control-Allow-Origin: *).
 
-# ── Budget API ──
-# Include your X-API-Key header (get it from the Treasury team):
+# ── Budget API (Direct Connection) ──
 curl -X POST "https://revenue.civentral.tech/api/treasury/budget.php" \\
-  -H "X-API-Key: your-module-api-key" \\
   -H "Content-Type: application/json" \\
-  -d '{ "department_name": "Transport", "project_title": "...", "requested_amount": 50000 }'
+  -d '{ "department_name": "Transport", "department_code": "TRANSPORT", "project_title": "Fuel Allocation Q4", "requested_amount": 50000 }'
 
-# ── Payment API ──
-# No API key needed. Just pass citizen_user_id in the body.
-# citizen_user_id = the logged-in citizen's ID from the CIVENTRAL citizen database.
+# ── Payment API (Direct Connection) ──
+# Just pass citizen_user_id (the logged-in citizen's ID from the CIVENTRAL citizen database).
 curl -X POST "https://revenue.civentral.tech/api/citizen/treasury/payments.php" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -660,16 +657,18 @@ curl -X POST "https://revenue.civentral.tech/api/citizen/treasury/payments.php" 
     "source_module":   "transport"
   }'`,
         successResponse: `{
-  "cors": "Access-Control-Allow-Origin: * — No whitelist. Any module can connect immediately.",
-  "budget_api_auth": {
-    "header": "X-API-Key: your-module-api-key",
-    "note": "Request your API key from the Treasury team (one-time setup)."
+  "cors": "Access-Control-Allow-Origin: * — Open to all CIVENTRAL department modules.",
+  "permission_required": "None — plug-and-play direct connection. No API key or approval required.",
+  "budget_api": {
+    "url": "https://revenue.civentral.tech/api/treasury/budget.php",
+    "note": "Send department_name, project_title, and requested_amount immediately. Optional callback_url receives automatic decision updates."
   },
-  "payment_api_auth": {
+  "payment_api": {
+    "url": "https://revenue.civentral.tech/api/citizen/treasury/payments.php",
     "field": "citizen_user_id",
     "type": "integer",
     "required": true,
-    "note": "Pass the citizen's ID from the CIVENTRAL shared citizen database. No session or API key required."
+    "note": "Pass the citizen's ID from the CIVENTRAL shared citizen database. No session cookie or API key required."
   },
   "source_module": {
     "field": "source_module",
@@ -687,7 +686,6 @@ curl -X POST "https://revenue.civentral.tech/api/citizen/treasury/payments.php" 
         auth: false,
         curlExample: `# Step 1 — Submit a budget request with your callback_url
 curl -X POST "https://revenue.civentral.tech/api/treasury/budget.php" \\
-  -H "X-API-Key: your-api-key" \\
   -F "department_name=Department of Transport" \\
   -F "department_code=TRANSPORT" \\
   -F "project_title=Fuel Allocation Q4" \\
@@ -809,7 +807,7 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
         path: BUDGET_PATH,
         pathSuffix: '',
         summary: 'Submit a new budget request',
-        auth: true,
+        auth: false,
         body: [
           { name: 'department_name',  type: 'string',  req: true,  desc: 'Full name of the requesting department (e.g. "Department of Health")' },
           { name: 'department_code',  type: 'string',  req: false, desc: 'Short department code (e.g. HEALTH, ENGG, EDUC). Defaults to GEN' },
@@ -849,7 +847,6 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
   <span class="key">"required_fields"</span>: { <span class="cmt">/* field descriptions */</span> }
 }`,
         curlExample: `curl -X POST "${BASE_PROD}${BUDGET_PATH}" \\
-  -H "X-API-Key: your-api-key" \\
   -F "department_name=Department of Health" \\
   -F "project_title=Medical Supplies Procurement Q3" \\
   -F "requested_amount=150000" \\
@@ -883,7 +880,7 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests',
         summary: 'List all budget requests',
-        auth: true,
+        auth: false,
         params: [],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
@@ -898,15 +895,14 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
     }
   ]
 }`,
-        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests"`,
       },
       {
         method: 'GET',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/{id}',
         summary: 'Get a specific budget request by ID',
-        auth: true,
+        auth: false,
         params: [{ name: 'id', type: 'integer', req: true, desc: 'The unique ID of the budget request (path parameter)' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
@@ -919,30 +915,28 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
     <span class="key">"approved_at"</span>: <span class="str">"2026-09-25 14:30:00"</span>
   }
 }`,
-        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests/42" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests/42"`,
       },
       {
         method: 'GET',
         path: BUDGET_PATH,
         pathSuffix: '/budget/department/{code}',
         summary: 'Get all budget requests by department code',
-        auth: true,
+        auth: false,
         params: [{ name: 'code', type: 'string', req: true, desc: 'Department code (e.g. HEALTH, ENGG, EDUC)' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
   <span class="key">"count"</span>: <span class="num">2</span>,
   <span class="key">"data"</span>: [ <span class="cmt">/* array of budget requests for this department */</span> ]
 }`,
-        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/department/HEALTH" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/department/HEALTH"`,
       },
       {
         method: 'PUT',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/{id}/approve',
-        summary: 'Approve a budget request',
-        auth: true,
+        summary: 'Approve a budget request (Treasury Review Action)',
+        auth: false,
         params: [
           { name: 'id',           type: 'integer', req: true,  desc: 'Budget request ID (path parameter)' },
           { name: 'X-Approved-By',type: 'header',  req: false, desc: 'Name of the approver (HTTP header). Defaults to API Admin' },
@@ -953,15 +947,14 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
   <span class="key">"data"</span>: { <span class="cmt">/* updated budget request object */</span> }
 }`,
         curlExample: `curl -X PUT "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/approve" \\
-  -H "X-API-Key: your-api-key" \\
   -H "X-Approved-By: Treasurer Juan dela Cruz"`,
       },
       {
         method: 'PUT',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/{id}/reject',
-        summary: 'Reject a budget request',
-        auth: true,
+        summary: 'Reject a budget request (Treasury Review Action)',
+        auth: false,
         body: [{ name: 'rejection_reason', type: 'string', req: true, desc: 'Reason for the rejection — required for audit trail' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
@@ -970,30 +963,28 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
 }`,
         curlExample: `curl -X PUT "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/reject" \\
   -H "Content-Type: application/json" \\
-  -H "X-API-Key: your-api-key" \\
   -d '{ "rejection_reason": "Budget exceeded allocated ceiling for Q3." }'`,
       },
       {
         method: 'PUT',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/{id}/release',
-        summary: 'Release an approved budget to the department',
-        auth: true,
+        summary: 'Release an approved budget (Treasury Review Action)',
+        auth: false,
         params: [{ name: 'id', type: 'integer', req: true, desc: 'Budget request ID (path parameter). Must be in Approved status.' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
   <span class="key">"message"</span>: <span class="str">"Budget released successfully."</span>,
   <span class="key">"data"</span>: { <span class="cmt">/* updated budget request with Released status */</span> }
 }`,
-        curlExample: `curl -X PUT "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/release" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X PUT "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/release"`,
       },
       {
         method: 'GET',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/number/{request_no}',
         summary: 'Check the status of a request using its request number',
-        auth: true,
+        auth: false,
         params: [{ name: 'request_no', type: 'string', req: true, desc: 'The request number returned when you submitted (e.g. BR-2026-A1B2C3). Use this if your module has no callback_url and needs to poll for the decision.' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
@@ -1009,15 +1000,14 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
   <span class="key">"status"</span>: <span class="str">"error"</span>,
   <span class="key">"message"</span>: <span class="str">"Budget request not found."</span>
 }`,
-        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests/number/BR-2026-A1B2C3" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X GET "${BASE_PROD}${BUDGET_PATH}/budget/requests/number/BR-2026-A1B2C3"`,
       },
       {
         method: 'POST',
         path: BUDGET_PATH,
         pathSuffix: '/budget/requests/{id}/resend-callback',
         summary: 'Re-send the decision to the requester\'s callback_url',
-        auth: true,
+        auth: false,
         params: [{ name: 'id', type: 'integer', req: true, desc: 'Budget request ID (path parameter). Useful if the requesting module was offline when the decision was made.' }],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
@@ -1028,8 +1018,7 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
   <span class="key">"status"</span>: <span class="str">"error"</span>,
   <span class="key">"message"</span>: <span class="str">"Callback not delivered: No callback_url registered"</span>
 }`,
-        curlExample: `curl -X POST "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/resend-callback" \\
-  -H "X-API-Key: your-api-key"`,
+        curlExample: `curl -X POST "${BASE_PROD}${BUDGET_PATH}/budget/requests/42/resend-callback"`,
       },
     ],
   },
@@ -1091,24 +1080,40 @@ curl -X GET "https://revenue.civentral.tech/api/citizen/treasury/payments.php?ci
         method: 'GET',
         path: PAYMENT_PATH,
         pathSuffix: '?citizen_id={id}',
-        summary: "Retrieve a citizen's payment history",
+        summary: "Retrieve a citizen's payment history or single transaction",
         auth: false,
-        params: [{ name: 'citizen_id', type: 'integer', req: true, desc: 'The citizen user ID to retrieve payment history for' }],
+        params: [
+          { name: 'citizen_id', type: 'integer', req: false, desc: 'Citizen user ID to retrieve full payment history for (e.g. 88). Required unless transaction_id is passed.' },
+          { name: 'transaction_id', type: 'string', req: false, desc: 'Optional transaction ID or payment_reference (e.g. PAY-1790330837-ca1bee1b) to inspect a single transaction.' },
+          { name: 'limit', type: 'integer', req: false, desc: 'Maximum number of records (default: 50, max: 100).' },
+        ],
         successResponse: `{
   <span class="key">"status"</span>: <span class="str">"success"</span>,
+  <span class="key">"message"</span>: <span class="str">"Payment history retrieved"</span>,
+  <span class="key">"count"</span>: <span class="num">1</span>,
   <span class="key">"data"</span>: [
     {
       <span class="key">"id"</span>: <span class="num">5</span>,
+      <span class="key">"transaction_id"</span>: <span class="str">"TXN-2026-ABCDEF"</span>,
       <span class="key">"payment_reference"</span>: <span class="str">"PAY-1790330837-ca1bee1b"</span>,
-      <span class="key">"payment_type"</span>: <span class="str">"Real Property Tax"</span>,
-      <span class="key">"amount"</span>: <span class="str">"4200.00"</span>,
-      <span class="key">"status"</span>: <span class="str">"completed"</span>,
+      <span class="key">"reference_no"</span>: <span class="str">"REF-20260925-ABCDEF"</span>,
       <span class="key">"receipt_no"</span>: <span class="str">"OR-2026-27B723"</span>,
-      <span class="key">"created_at"</span>: <span class="str">"2026-09-25 18:07:17"</span>
+      <span class="key">"payment_type"</span>: <span class="str">"Real Property Tax"</span>,
+      <span class="key">"payment_method"</span>: <span class="str">"GCash"</span>,
+      <span class="key">"status"</span>: <span class="str">"Paid"</span>,
+      <span class="key">"amount"</span>: <span class="num">4200</span>,
+      <span class="key">"service_fee"</span>: <span class="num">42</span>,
+      <span class="key">"total_amount"</span>: <span class="num">4242</span>,
+      <span class="key">"created_at"</span>: <span class="str">"2026-09-25 18:07:17"</span>,
+      <span class="key">"settled_at"</span>: <span class="str">"2026-09-25 18:09:10"</span>
     }
   ]
 }`,
-        curlExample: `curl -X GET "${BASE_PROD}${PAYMENT_PATH}?citizen_id=88"`,
+        curlExample: `# History by citizen_id (no session or API key needed):
+curl -X GET "${BASE_PROD}${PAYMENT_PATH}?citizen_id=88"
+
+# Single transaction lookup:
+curl -X GET "${BASE_PROD}${PAYMENT_PATH}?transaction_id=PAY-1790330837-ca1bee1b"`,
       },
     ],
   },

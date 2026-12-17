@@ -48,45 +48,28 @@
  * }
  */
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+require_once __DIR__ . '/../../../src/bootstrap.php';
+
+if (!headers_sent()) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Access-Control-Allow-Origin: *');
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-API-Key');
 }
-
-header('Content-Type: application/json; charset=utf-8');
-
-// CORS configuration
-$allowedOrigins = [
-    'http://localhost',
-    'http://localhost:80',
-    'http://localhost:3000',
-    'http://127.0.0.1',
-    'http://127.0.0.1:80',
-    'http://127.0.0.1:3000'
-];
-
-if (isset($_SERVER['HTTP_ORIGIN'])) {
-    $origin = $_SERVER['HTTP_ORIGIN'];
-    if (in_array($origin, $allowedOrigins) || preg_match('/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/', $origin)) {
-        header("Access-Control-Allow-Origin: {$origin}");
-        header('Access-Control-Allow-Credentials: true');
-    }
-}
-
-header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
-require_once __DIR__ . '/../../../src/bootstrap.php';
 require_once __DIR__ . '/../../../src/Services/CitizenPaymentService.php';
 
-function respond(array $payload, int $statusCode = 200): void {
-    http_response_code($statusCode);
-    echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-    exit;
+if (!function_exists('respond')) {
+    function respond(array $payload, int $statusCode = 200): void {
+        http_response_code($statusCode);
+        echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        exit;
+    }
 }
 
 // Only allow GET
@@ -98,24 +81,23 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 }
 
 try {
-    // Verify authentication
-    if (empty($_SESSION['citizen_id'])) {
+    // Support cross-department queries via ?citizen_id= / ?citizen_user_id= / ?transaction_id=,
+    // as well as logged-in browser sessions via $_SESSION['citizen_id']
+    $citizenId = (int) ($_GET['citizen_id'] ?? $_GET['citizen_user_id'] ?? ($_SESSION['citizen_id'] ?? 0));
+    $transactionId = trim((string) ($_GET['transaction_id'] ?? $_GET['payment_reference'] ?? $_GET['reference_no'] ?? ''));
+
+    if ($citizenId <= 0 && $transactionId === '') {
         respond([
             'status' => 'error',
-            'message' => 'Unauthorized: Please log in as a citizen to access payment history.'
-        ], 401);
+            'message' => 'Missing query parameter: provide citizen_id (e.g. ?citizen_id=88) or transaction_id.'
+        ], 400);
     }
-    
-    $citizenId = (int) $_SESSION['citizen_id'];
     
     // Initialize payment service
     $paymentService = new \App\Services\CitizenPaymentService($db ?? null);
     
-    // Check if querying single transaction
-    $transactionId = $_GET['transaction_id'] ?? null;
-    
-    if ($transactionId) {
-        // Get single payment details
+    if ($transactionId !== '') {
+        // Get single payment details (scoped to citizen if provided, else direct lookup by transaction/reference)
         $payment = $paymentService->getPaymentDetail($transactionId, $citizenId);
         
         if (!$payment) {

@@ -42,22 +42,9 @@ function apiRespond(array $payload, int $code = 200): void {
     exit;
 }
 
-// ── Optional API Key Authentication ─────────────────────────────────────────
-// To require API key authentication, set BUDGET_API_KEY in your .env file.
-// Requests must then include the header:  X-API-Key: <your-key>
-$requiredKey = getenv('BUDGET_API_KEY') ?: null;
-if ($requiredKey) {
-    $providedKey = $_SERVER['HTTP_X_API_KEY']
-        ?? $_SERVER['HTTP_X_INTERNAL_SERVICE_KEY']
-        ?? (str_replace('Bearer ', '', $_SERVER['HTTP_AUTHORIZATION'] ?? ''))
-        ?: null;
-    if (!$providedKey || !hash_equals($requiredKey, $providedKey)) {
-        apiRespond([
-            'status'  => 'error',
-            'message' => 'Unauthorized. Provide a valid X-API-Key header.',
-        ], 401);
-    }
-}
+// ── Direct Open Access (No API Key / Permission Required) ────────────────────
+// Open across all CIVENTRAL department modules for immediate plug-and-play
+// integration without requesting keys or Treasury whitelisting.
 
 // ── Path Parsing ─────────────────────────────────────────────────────────────
 $method  = $_SERVER['REQUEST_METHOD'];

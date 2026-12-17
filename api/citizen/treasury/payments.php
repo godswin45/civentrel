@@ -63,11 +63,17 @@ function respond(array $payload, int $statusCode = 200): void {
     exit;
 }
 
-// Only allow POST for payment processing
+// Delegate GET requests directly to payments_get.php so both /payments and /payments.php work
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    require __DIR__ . '/payments_get.php';
+    exit;
+}
+
+// Only allow POST or GET
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     respond([
         'status' => 'error',
-        'message' => 'Method not allowed. Use POST for payment processing.'
+        'message' => 'Method not allowed. Use POST to initiate payment or GET to retrieve payment history.'
     ], 405);
 }
 
