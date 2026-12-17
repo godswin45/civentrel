@@ -418,14 +418,6 @@ class CitizenPaymentService {
                 'fund_code' => 'PTF',
             ],
             [
-                'patterns' => ['business', 'bplo', 'mayor', 'permit', 'franchise', 'renewal', 'retirement', 'gross sales', 'bsf'],
-                'department' => 'Business Permits (BPLO)',
-                'department_code' => 'BPLO',
-                'keyword' => 'Business Tax & Permit',
-                'fund_id' => 'business',
-                'fund_code' => 'BSF',
-            ],
-            [
                 'patterns' => ['market', 'stall', 'vendor', 'palengke', 'pwesto', 'msf'],
                 'department' => 'Public Market Administration',
                 'department_code' => 'MARKET',
@@ -472,6 +464,14 @@ class CitizenPaymentService {
                 'keyword' => 'Civil Registry Fee',
                 'fund_id' => 'general',
                 'fund_code' => 'GF',
+            ],
+            [
+                'patterns' => ['business', 'bplo', 'mayor', 'franchise', 'renewal', 'retirement', 'gross sales', 'bsf', 'permit'],
+                'department' => 'Business Permits (BPLO)',
+                'department_code' => 'BPLO',
+                'keyword' => 'Business Tax & Permit',
+                'fund_id' => 'business',
+                'fund_code' => 'BSF',
             ],
             [
                 'patterns' => ['cedula', 'community tax', 'ctc', 'clearance', 'certification', 'treasury', 'general'],
