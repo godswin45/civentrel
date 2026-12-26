@@ -36,7 +36,14 @@ class AuthService
     public function requireAuth($basePath = '../')
     {
         if (!$this->isLoggedIn()) {
-            header("Location: " . $basePath . "login.php");
+            $returnPath = class_exists(\App\Middleware\SessionTimeout::class)
+                ? \App\Middleware\SessionTimeout::getSafeReturnPath()
+                : '';
+            $query = ['reason' => 'unauthenticated'];
+            if ($returnPath !== '') {
+                $query['redirect'] = $returnPath;
+            }
+            header("Location: " . $basePath . "login.php?" . http_build_query($query));
             exit;
         }
     }

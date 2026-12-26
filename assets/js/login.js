@@ -3,6 +3,35 @@
 // Defaults to FALSE (OTP required) if the attribute is missing or unreadable.
 const BYPASS_OTP = document.getElementById('loginForm')?.dataset?.bypassOtp === 'true';
 
+function getSafePostLoginRedirect() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get('redirect') || '').trim();
+    if (
+      raw &&
+      raw.startsWith('/') &&
+      !raw.startsWith('//') &&
+      !/[\r\n]/.test(raw) &&
+      !/(^|\/)(login|logout)\.php(\?|$)/i.test(raw)
+    ) {
+      return raw;
+    }
+  } catch (_) {}
+  return 'pages/treasury/index.php';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const reason = (params.get('reason') || '').toLowerCase();
+    if (reason === 'timeout') {
+      showStatusAlert('error', 'Your session expired due to inactivity. Please sign in again to continue.');
+    } else if (reason === 'unauthenticated') {
+      showStatusAlert('error', 'Your session is no longer active. Please sign in to continue.');
+    }
+  } catch (_) {}
+});
+
 function togglePasswordVisibility() {
   const passwordInput = document.getElementById('password');
   const passwordIcon = document.getElementById('passwordIcon');
@@ -137,7 +166,7 @@ async function handleLogin(event) {
           await fetch('api/employee/bypass-otp.php', { method: 'POST' });
         } catch (_) { /* best-effort */ }
         setTimeout(() => {
-          window.location.href = 'pages/treasury/index.php';
+          window.location.href = getSafePostLoginRedirect();
         }, 1400);
       } else {
         if (submitBtn) {
@@ -150,7 +179,7 @@ async function handleLogin(event) {
       showStatusAlert('success', data.message || 'Login successful! Redirecting to dashboard...');
       showDashboardLoadingOverlay('Entering Dashboard...');
       setTimeout(() => {
-        window.location.href = 'pages/treasury/index.php';
+        window.location.href = getSafePostLoginRedirect();
       }, 1400);
     } else if (data.status === 'maintenance') {
       showStatusAlert('maintenance', data.message);
@@ -174,7 +203,7 @@ async function handleLogin(event) {
       showStatusAlert('success', 'Login successful! Redirecting to dashboard...');
       showDashboardLoadingOverlay('Entering Dashboard...');
       setTimeout(() => {
-        window.location.href = 'pages/treasury/index.php';
+        window.location.href = getSafePostLoginRedirect();
       }, 1400);
     } else {
       showStatusAlert('error', 'Login failed. Invalid credentials or network error.');
@@ -312,7 +341,7 @@ async function handleVerifyOTP(event) {
       closeOtpModal();
       showDashboardLoadingOverlay('Entering Dashboard...');
       setTimeout(() => {
-        window.location.href = 'pages/treasury/index.php';
+        window.location.href = getSafePostLoginRedirect();
       }, 1400);
     } else {
       showOtpAlert(data.message || 'Verification failed.');

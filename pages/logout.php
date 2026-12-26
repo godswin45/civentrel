@@ -49,9 +49,24 @@ if (ini_get("session.use_cookies")) {
 // Finally, destroy the session.
 session_destroy();
 
-// Redirect to login page
-// Determine base path to return to login
-$basePath = (isset($_SERVER['PHP_SELF']) && strpos($_SERVER['PHP_SELF'], '/civentrel/') !== false) ? '/civentrel/login.php' : '/login.php';
-header("Location: " . $basePath);
+// Redirect directly to login page (preserving reason and safe relative return path)
+$query = [];
+if (!empty($_GET['reason'])) {
+    $query['reason'] = (string) $_GET['reason'];
+}
+if (!empty($_GET['redirect'])) {
+    $rawRedirect = (string) $_GET['redirect'];
+    $parsed = parse_url($rawRedirect);
+    if ($parsed !== false && !isset($parsed['scheme']) && !isset($parsed['host'])) {
+        $path = $parsed['path'] ?? '';
+        if ($path !== '' && $path[0] === '/' && strpos($path, '//') !== 0 && !preg_match('#/(login|logout)\.php$#i', $path)) {
+            $query['redirect'] = isset($parsed['query']) && $parsed['query'] !== ''
+                ? $path . '?' . $parsed['query']
+                : $path;
+        }
+    }
+}
+$qs = !empty($query) ? '?' . http_build_query($query) : '';
+header("Location: ../login.php" . $qs);
 exit;
 ?>

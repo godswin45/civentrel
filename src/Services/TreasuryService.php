@@ -457,25 +457,49 @@ class TreasuryService {
      * Create a disbursement voucher
      */
     public function createVoucher(array $input): array {
-        $fundCode = $this->resolveFundCode($input['fund_id'] ?? null);
+        $externalRef = trim((string) ($input['external_reference'] ?? ''));
+        if ($externalRef !== '') {
+            $existing = $this->treasuryRepo->getVoucherByExternalReference($externalRef);
+            if ($existing) {
+                return $existing;
+            }
+        }
+
+        $fundCode = $this->resolveFundCode($input['fund_code'] ?? $input['fund_id'] ?? null);
+        $amount = (float) ($input['amount'] ?? 0);
+
+        if ($fundCode === 'EDU') {
+            $fund = $this->treasuryRepo->getFundById('EDU');
+            $available = (float) ($fund['balance'] ?? 0);
+            if (empty($fund) || $amount > $available) {
+                throw new \Exception(
+                    'Insufficient balance in Education Fund (EDU). Available: ₱'
+                    . number_format($available, 2)
+                    . ', requested: ₱'
+                    . number_format($amount, 2) . '.',
+                    422
+                );
+            }
+        }
 
         $purpose = trim((string) ($input['purpose'] ?? ''));
         $purposeDocument = $input['purpose_document'] ?? null;
         if ($purpose === '' && empty($purposeDocument)) {
-            throw new \Exception('Enter a purpose or upload a purpose document.');
+            throw new \Exception('Enter a purpose or upload a purpose document.', 422);
         }
 
         $dv = [
-            'dv_number'   => $this->generateDVNumber(),
-            'voucher_no'  => $this->generateVoucherNumber(),
-            'payee'       => $input['payee'],
-            'purpose'     => $purpose !== '' ? $purpose : 'See attached purpose document',
-            'purpose_document' => $purposeDocument,
-            'fund_id'     => $input['fund_id'] ?? 'GF',
-            'fund_code'   => $fundCode,
-            'amount'      => $input['amount'],
-            'status'      => 'pending',
-            'created_by'  => $input['created_by'] ?? null,
+            'dv_number'          => $this->generateDVNumber(),
+            'voucher_no'         => $this->generateVoucherNumber(),
+            'external_reference' => $externalRef !== '' ? $externalRef : null,
+            'payee'              => $input['payee'],
+            'purpose'            => $purpose !== '' ? $purpose : 'See attached purpose document',
+            'purpose_document'   => $purposeDocument,
+            'fund_id'            => $fundCode,
+            'fund_code'          => $fundCode,
+            'amount'             => $amount,
+            'status'             => 'pending',
+            'created_by'         => $input['created_by'] ?? null,
         ];
 
         $voucherId = $this->treasuryRepo->insertVoucher($dv);
@@ -496,10 +520,10 @@ class TreasuryService {
             throw new \Exception('The purpose document must be 10 MB or smaller.');
         }
 
-        $allowedExtensions = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png'];
+        $allowedExtensions = ['pdf', 'xlsx', 'xls', 'csv', 'doc', 'docx', 'jpg', 'jpeg', 'png'];
         $extension = strtolower((string) pathinfo($file['name'] ?? '', PATHINFO_EXTENSION));
         if (!in_array($extension, $allowedExtensions, true)) {
-            throw new \Exception('Purpose document must be PDF, DOC, DOCX, JPG, JPEG, or PNG.');
+            throw new \Exception('Purpose document must be PDF, XLSX, XLS, CSV, DOC, DOCX, JPG, JPEG, or PNG.');
         }
 
         $directory = __DIR__ . '/../../pages/treasury/uploads/vouchers';
@@ -554,53 +578,88 @@ class TreasuryService {
     }
 
     /**
-     * Release a voucher and debit the fund
+     * Release a voucher and debit the fund atomically with SELECT ... FOR UPDATE.
      */
     public function releaseVoucher(int $dvId, ?string $performedBy = null): array {
-        $voucher = $this->treasuryRepo->getVoucherById($dvId);
-        if (empty($voucher)) {
-            throw new \Exception('Voucher not found.');
-        }
-        if (!in_array(strtolower($voucher['status']), ['pending', 'approved'])) {
-            throw new \Exception('Only pending or approved vouchers can be released.');
-        }
+        // Run any one-time schema checks before starting the transaction to avoid implicit DDL commits.
+        $this->treasuryRepo->ensureFundLedgerTable();
+        $this->treasuryRepo->ensureVoucherWorkflowColumns();
 
-        $fundCode = $voucher['fund_code'] ?? $voucher['fund_id'] ?? null;
-        if (empty($fundCode)) {
-            throw new \Exception('Voucher has no fund assigned.');
+        $pdo = $this->treasuryRepo->getPdo();
+        $startedTransaction = $pdo !== null && !$pdo->inTransaction();
+        if ($startedTransaction) {
+            $pdo->beginTransaction();
         }
 
-        $fund = $this->treasuryRepo->getFundById($fundCode);
-        if (empty($fund)) {
-            throw new \Exception('Unknown fund.');
+        try {
+            $voucher = $this->treasuryRepo->lockVoucherById($dvId);
+            if (empty($voucher)) {
+                throw new \Exception('Voucher not found.');
+            }
+            $voucherStatus = strtolower((string) ($voucher['status'] ?? ''));
+            if (!in_array($voucherStatus, ['pending', 'approved'], true)) {
+                throw new \Exception('Only pending or approved vouchers can be released.');
+            }
+
+            $fundCode = strtoupper(trim((string) ($voucher['fund_code'] ?? $voucher['fund_id'] ?? '')));
+            if ($fundCode === '') {
+                throw new \Exception('Voucher has no fund assigned.');
+            }
+
+            $fund = $this->treasuryRepo->lockFundByIdOrCode($fundCode);
+            if (empty($fund)) {
+                throw new \Exception('Unknown fund.');
+            }
+
+            $balanceBefore = (float) ($fund['balance'] ?? 0);
+            $amount = (float) ($voucher['amount'] ?? 0);
+            $resolvedCode = strtoupper(trim((string) ($fund['code'] ?? $fundCode)));
+
+            if ($balanceBefore + 0.00001 < $amount) {
+                throw new \Exception('Insufficient balance in ' . $fund['name'] . ' to release this voucher.');
+            }
+
+            if ($resolvedCode === 'EDU') {
+                $reserved = $this->treasuryRepo->getReservedEduAmount($dvId, $voucherStatus === 'pending');
+                $netAvailable = max(0.0, $balanceBefore - $reserved);
+                if ($netAvailable + 0.00001 < $amount) {
+                    throw new \Exception(
+                        'Insufficient net available balance in Education Fund (EDU). Net available: '
+                        . $this->formatPeso($netAvailable)
+                        . ', voucher amount: '
+                        . $this->formatPeso($amount) . '.'
+                    );
+                }
+            }
+
+            $newBalance = round($balanceBefore - $amount, 2);
+            $this->treasuryRepo->updateFundBalance($fund['code'] ?? $fundCode, $newBalance);
+            $this->treasuryRepo->recordFundMovement([
+                'fund_code'        => $resolvedCode,
+                'direction'        => 'OUT',
+                'transaction_type' => 'disbursement',
+                'reference_no'     => $voucher['dv_number'] ?? $voucher['voucher_no'] ?? ('DV-' . $dvId),
+                'counterparty'     => $voucher['payee'] ?? '',
+                'description'      => $voucher['purpose'] ?? 'Disbursement Voucher',
+                'amount'           => $amount,
+                'balance_before'   => $balanceBefore,
+                'balance_after'    => $newBalance,
+                'performed_by'     => $performedBy ?: ($voucher['created_by'] ?? ($_SESSION['username'] ?? 'Treasury Staff')),
+            ]);
+
+            $this->treasuryRepo->updateVoucherStatus($dvId, 'disbursed');
+
+            if ($startedTransaction) {
+                $pdo->commit();
+            }
+
+            return $this->treasuryRepo->getVoucherById($dvId);
+        } catch (\Throwable $e) {
+            if ($startedTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
         }
-
-        if ($fund['balance'] < $voucher['amount']) {
-            throw new \Exception('Insufficient balance in ' . $fund['name'] . ' to release this voucher.');
-        }
-
-        // Debit fund & record Money OUT in ledger
-        $balanceBefore = (float) ($fund['balance'] ?? 0);
-        $amount = (float) ($voucher['amount'] ?? 0);
-        $newBalance = $balanceBefore - $amount;
-        $this->treasuryRepo->updateFundBalance($fundCode, $newBalance);
-        $this->treasuryRepo->recordFundMovement([
-            'fund_code'        => $fund['code'] ?? $fundCode,
-            'direction'        => 'OUT',
-            'transaction_type' => 'disbursement',
-            'reference_no'     => $voucher['dv_number'] ?? $voucher['voucher_no'] ?? ('DV-' . $dvId),
-            'counterparty'     => $voucher['payee'] ?? '',
-            'description'      => $voucher['purpose'] ?? 'Disbursement Voucher',
-            'amount'           => $amount,
-            'balance_before'   => $balanceBefore,
-            'balance_after'    => $newBalance,
-            'performed_by'     => $performedBy ?: ($voucher['created_by'] ?? ($_SESSION['username'] ?? 'Treasury Staff')),
-        ]);
-
-        // Update voucher status
-        $this->treasuryRepo->updateVoucherStatus($dvId, 'disbursed');
-
-        return $this->treasuryRepo->getVoucherById($dvId);
     }
 
     /**
@@ -944,15 +1003,46 @@ class TreasuryService {
     }
 
     /**
+     * Detect whether a budget request operates in voucher_ceiling mode (EDU / EDUC),
+     * meaning cash leaves tr_funds strictly per Disbursement Voucher (DV-*) and not on releaseBudget().
+     */
+    public function isVoucherCeilingRequest(?array $request): bool {
+        if (empty($request)) {
+            return false;
+        }
+        $explicit = strtolower(trim((string) ($request['disbursement_mode'] ?? '')));
+        if ($explicit === 'voucher_ceiling') {
+            return true;
+        }
+        $fundCode = strtoupper(trim((string) ($request['fund_code'] ?? $request['fund_id'] ?? '')));
+        $deptCode = strtoupper(trim((string) ($request['department_code'] ?? '')));
+        return $fundCode === 'EDU' || $deptCode === 'EDUC';
+    }
+
+    private function attachDisbursementMode(?array $request): ?array {
+        if ($request === null) {
+            return null;
+        }
+        $request['disbursement_mode'] = $this->isVoucherCeilingRequest($request)
+            ? 'voucher_ceiling'
+            : (strtolower(trim((string) ($request['disbursement_mode'] ?? ''))) ?: 'direct_release');
+        return $request;
+    }
+
+    /**
      * Create budget request
      */
     public function createBudgetRequest(array $input): array {
-        $fundCode = $this->resolveFundCode($input['fund_id'] ?? null);
+        $fundCode = $this->resolveFundCode($input['fund_id'] ?? $input['fund_code'] ?? null);
+        $deptCode = strtoupper(trim((string) ($input['department_code'] ?? '')));
+        $disbursementMode = ($fundCode === 'EDU' || $deptCode === 'EDUC')
+            ? 'voucher_ceiling'
+            : (strtolower(trim((string) ($input['disbursement_mode'] ?? 'direct_release'))) ?: 'direct_release');
 
         $request = [
             'request_no'  => $this->generateBudgetRequestNumber(),
             'department_name' => $input['department_name'],
-            'department_code' => $input['department_code'] ?? '',
+            'department_code' => $deptCode,
             'project_title'   => $input['project_title'] ?? '',
             'description'     => $input['description'] ?? '',
             'supporting_document' => $input['supporting_document'] ?? null,
@@ -960,6 +1050,7 @@ class TreasuryService {
             'requested_amount'=> $input['requested_amount'],
             'justification'   => $input['justification'] ?? '',
             'fund_code'       => $fundCode,
+            'disbursement_mode' => $disbursementMode,
             'fiscal_year'     => $input['fiscal_year'] ?? date('Y'),
             'quarter'         => $input['quarter'] ?? null,
             'status'          => 'pending',
@@ -973,28 +1064,38 @@ class TreasuryService {
         ];
 
         $requestId = $this->treasuryRepo->createBudgetRequest($request);
-        return $this->treasuryRepo->getBudgetRequestById($requestId);
+        $created = $this->treasuryRepo->getBudgetRequestById($requestId);
+        if ($created !== null) {
+            $created['disbursement_mode'] = $disbursementMode;
+        }
+        return $this->attachDisbursementMode($created);
     }
 
     /**
      * Get all budget requests
      */
     public function getAllBudgetRequests(): array {
-        return $this->treasuryRepo->getAllBudgetRequests();
+        return array_map(
+            fn(array $row): array => $this->attachDisbursementMode($row),
+            $this->treasuryRepo->getAllBudgetRequests()
+        );
     }
 
     /**
      * Get one budget request for approvals and document generation.
      */
     public function getBudgetRequestById(int $requestId): ?array {
-        return $this->treasuryRepo->getBudgetRequestById($requestId);
+        return $this->attachDisbursementMode($this->treasuryRepo->getBudgetRequestById($requestId));
     }
 
     /**
      * Get budget requests by department
      */
     public function getBudgetRequestsByDepartment(string $departmentCode): array {
-        return $this->treasuryRepo->getBudgetRequestsByDepartment($departmentCode);
+        return array_map(
+            fn(array $row): array => $this->attachDisbursementMode($row),
+            $this->treasuryRepo->getBudgetRequestsByDepartment($departmentCode)
+        );
     }
 
     /**
@@ -1060,13 +1161,15 @@ class TreasuryService {
             'approved_at' => date('Y-m-d H:i:s'),
         ]);
 
-        $updated = $this->treasuryRepo->getBudgetRequestById($requestId);
+        $updated = $this->attachDisbursementMode($this->treasuryRepo->getBudgetRequestById($requestId));
         $this->notifyBudgetRequester($updated, 'budget.approved');
         return $updated;
     }
 
     /**
-     * Release budget
+     * Release budget.
+     * Skips debiting tr_funds for voucher_ceiling requests (EDU / EDUC) so cash leaves EDU
+     * strictly once per PAY-* DV-* in releaseVoucher().
      */
     public function releaseBudget(int $requestId, ?string $performedBy = null): array {
         $request = $this->treasuryRepo->getBudgetRequestById($requestId);
@@ -1077,32 +1180,34 @@ class TreasuryService {
             throw new \Exception('Budget request must be approved before release.');
         }
 
-        // Debit fund & record Money OUT in ledger
-        $fundCode = $request['fund_code'] ?? $request['fund_id'] ?? 'GF';
-        $fund = $this->treasuryRepo->getFundById($fundCode);
-        if ($fund) {
-            $balanceBefore = (float) ($fund['balance'] ?? 0);
-            $amount = (float) ($request['requested_amount'] ?? 0);
-            $newBalance = $balanceBefore - $amount;
-            $this->treasuryRepo->updateFundBalance($fundCode, $newBalance);
-            $this->treasuryRepo->recordFundMovement([
-                'fund_code'        => $fund['code'] ?? $fundCode,
-                'direction'        => 'OUT',
-                'transaction_type' => 'budget_release',
-                'reference_no'     => $request['request_no'] ?? $request['request_number'] ?? ('BR-' . $requestId),
-                'counterparty'     => $request['department_name'] ?? 'Department',
-                'description'      => 'Budget Release: ' . ($request['project_title'] ?? 'Departmental Budget'),
-                'amount'           => $amount,
-                'balance_before'   => $balanceBefore,
-                'balance_after'    => $newBalance,
-                'performed_by'     => $performedBy ?: ($request['approved_by'] ?? ($_SESSION['username'] ?? 'Treasury Admin')),
-            ]);
+        if (!$this->isVoucherCeilingRequest($request)) {
+            // Debit fund & record Money OUT in ledger for direct_release requests
+            $fundCode = $request['fund_code'] ?? $request['fund_id'] ?? 'GF';
+            $fund = $this->treasuryRepo->getFundById($fundCode);
+            if ($fund) {
+                $balanceBefore = (float) ($fund['balance'] ?? 0);
+                $amount = (float) ($request['requested_amount'] ?? 0);
+                $newBalance = $balanceBefore - $amount;
+                $this->treasuryRepo->updateFundBalance($fundCode, $newBalance);
+                $this->treasuryRepo->recordFundMovement([
+                    'fund_code'        => $fund['code'] ?? $fundCode,
+                    'direction'        => 'OUT',
+                    'transaction_type' => 'budget_release',
+                    'reference_no'     => $request['request_no'] ?? $request['request_number'] ?? ('BR-' . $requestId),
+                    'counterparty'     => $request['department_name'] ?? 'Department',
+                    'description'      => 'Budget Release: ' . ($request['project_title'] ?? 'Departmental Budget'),
+                    'amount'           => $amount,
+                    'balance_before'   => $balanceBefore,
+                    'balance_after'    => $newBalance,
+                    'performed_by'     => $performedBy ?: ($request['approved_by'] ?? ($_SESSION['username'] ?? 'Treasury Admin')),
+                ]);
+            }
         }
 
         // Update request status
         $this->treasuryRepo->updateBudgetRequestStatus($requestId, 'released');
 
-        $updated = $this->treasuryRepo->getBudgetRequestById($requestId);
+        $updated = $this->attachDisbursementMode($this->treasuryRepo->getBudgetRequestById($requestId));
         $this->notifyBudgetRequester($updated, 'budget.released');
         return $updated;
     }

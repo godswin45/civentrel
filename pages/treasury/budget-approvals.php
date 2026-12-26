@@ -72,8 +72,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ]);
             }
         } elseif ($_POST['action'] === 'release') {
-            $treasuryService->releaseBudget((int)$_POST['request_id'], $headerUser['full_name'] ?? 'Treasury Admin');
-            $successMsg = 'Budget released successfully!';
+            $releasedRequest = $treasuryService->releaseBudget((int)$_POST['request_id'], $headerUser['full_name'] ?? 'Treasury Admin');
+            $isVoucherCeiling = $treasuryService->isVoucherCeilingRequest($releasedRequest);
+            $successMsg = $isVoucherCeiling
+                ? 'Budget ceiling marked released (EDU balance is not debited here; cash leaves EDU strictly per Disbursement Voucher).'
+                : 'Budget released successfully!';
             
             // Log the transaction
             if ($auditService) {
@@ -179,7 +182,10 @@ include __DIR__ . '/../../includes/sidebar.php';
             </thead>
             <tbody class="divide-y divide-slate-100">
               <?php foreach ($budgetRequests as $request): ?>
-              <?php $status = strtolower((string) ($request['status'] ?? '')); ?>
+              <?php
+                $status = strtolower((string) ($request['status'] ?? ''));
+                $isVoucherCeiling = $treasuryService->isVoucherCeilingRequest($request);
+              ?>
               <tr class="hover:bg-slate-50 transition-colors">
                 <td class="px-5 py-4 font-mono text-[11px] font-semibold text-slate-500 whitespace-nowrap"><?= htmlspecialchars($request['request_number'] ?? $request['request_no'] ?? '') ?></td>
                 <td class="px-5 py-4 font-semibold text-slate-700 whitespace-nowrap"><?= htmlspecialchars($request['department_name']) ?></td>
@@ -230,10 +236,16 @@ include __DIR__ . '/../../includes/sidebar.php';
                     $confirmDept = htmlspecialchars($request['department_name'] ?? '', ENT_QUOTES);
                     $confirmAmt  = htmlspecialchars($treasuryService->formatPeso($request['requested_amount']), ENT_QUOTES);
                     $confirmFund = htmlspecialchars($request['fund_code'] ?? 'GF', ENT_QUOTES);
+                    $releaseConfirmMsg = $isVoucherCeiling
+                      ? "Mark voucher-ceiling request {$confirmRef} for {$confirmDept} ({$confirmAmt}) as released?&#10;&#10;Note: {$confirmFund} fund balance will NOT be debited here. Cash leaves {$confirmFund} strictly per Disbursement Voucher (DV-*)."
+                      : "Release {$confirmAmt} to {$confirmDept} ({$confirmRef})?&#10;&#10;This will deduct the amount from the {$confirmFund} fund balance and cannot be undone.";
+                    $releaseConfirmTitle = $isVoucherCeiling ? 'Mark voucher ceiling released' : 'Release funds';
+                    $releaseConfirmOk = $isVoucherCeiling ? 'Yes, mark released' : 'Yes, release funds';
+                    $releaseConfirmVariant = $isVoucherCeiling ? 'success' : 'danger';
                   ?>
                   <?php if ($status === 'pending'): ?>
                       <form method="post" class="inline"
-                        data-confirm="Approve <?= $confirmRef ?> for <?= $confirmDept ?>?&#10;&#10;Amount: <?= $confirmAmt ?>&#10;Fund: <?= $confirmFund ?>&#10;&#10;The requesting module will be notified of this decision."
+                        data-confirm="Approve <?= $confirmRef ?> for <?= $confirmDept ?>?&#10;&#10;Amount: <?= $confirmAmt ?>&#10;Fund: <?= $confirmFund ?><?= $isVoucherCeiling ? ' (Voucher Ceiling — debited per DV)' : '' ?>&#10;&#10;The requesting module will be notified of this decision."
                         data-confirm-title="Approve budget request" data-confirm-ok="Yes, approve" data-confirm-variant="success">
                         <input type="hidden" name="action" value="approve">
                         <input type="hidden" name="request_id" value="<?= $request['id'] ?>">
@@ -242,11 +254,11 @@ include __DIR__ . '/../../includes/sidebar.php';
                       <button onclick="showRejectModal(<?= $request['id'] ?>, '<?= htmlspecialchars($request['request_number'] ?? $request['request_no'] ?? '') ?>')" class="inline-flex items-center gap-1.5 bg-white hover:bg-red-50 text-red-600 border border-red-200 font-bold px-3 py-2 rounded-lg text-[11px] transition"><i class="fa-solid fa-xmark"></i> Reject</button>
                   <?php elseif ($status === 'approved'): ?>
                     <form method="post" class="inline"
-                      data-confirm="Release <?= $confirmAmt ?> to <?= $confirmDept ?> (<?= $confirmRef ?>)?&#10;&#10;This will deduct the amount from the <?= $confirmFund ?> fund balance and cannot be undone."
-                      data-confirm-title="Release funds" data-confirm-ok="Yes, release funds" data-confirm-variant="danger">
+                      data-confirm="<?= $releaseConfirmMsg ?>"
+                      data-confirm-title="<?= $releaseConfirmTitle ?>" data-confirm-ok="<?= $releaseConfirmOk ?>" data-confirm-variant="<?= $releaseConfirmVariant ?>">
                       <input type="hidden" name="action" value="release">
                       <input type="hidden" name="request_id" value="<?= $request['id'] ?>">
-                      <button type="submit" class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold px-3 py-2 rounded-lg text-[11px] transition"><i class="fa-solid fa-paper-plane"></i> Release</button>
+                      <button type="submit" class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold px-3 py-2 rounded-lg text-[11px] transition"><i class="fa-solid fa-paper-plane"></i> <?= $isVoucherCeiling ? 'Mark Released (No Debit)' : 'Release' ?></button>
                     </form>
                   <?php else: ?>
                     <span class="text-slate-400 text-[11px]">No further action</span>

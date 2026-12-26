@@ -10,6 +10,16 @@ class TreasuryRepository {
     }
 
     /**
+     * Expose underlying PDO instance for atomic transactions.
+     */
+    public function getPdo(): ?\PDO {
+        if ($this->db && method_exists($this->db, 'getPdo')) {
+            return $this->db->getPdo();
+        }
+        return null;
+    }
+
+    /**
      * Return the actual columns for a table so invalid keys are not inserted/updated.
      */
     private function getTableColumns(string $table): array {
@@ -57,6 +67,87 @@ class TreasuryRepository {
         // Try to find by ID as fallback
         $funds = $this->db->select('tr_funds', ['id' => $id]);
         return $funds[0] ?? null;
+    }
+
+    /**
+     * Lock a fund row inside an active transaction via SELECT ... FOR UPDATE.
+     */
+    public function lockFundByIdOrCode(string $id): ?array {
+        $pdo = $this->getPdo();
+        if (!$pdo) {
+            return $this->getFundById($id);
+        }
+
+        $stmt = $pdo->prepare('SELECT * FROM `tr_funds` WHERE `code` = :code LIMIT 1 FOR UPDATE');
+        $stmt->execute(['code' => $id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row) {
+            return $row;
+        }
+
+        $stmt = $pdo->prepare('SELECT * FROM `tr_funds` WHERE `id` = :id LIMIT 1 FOR UPDATE');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
+     * Lock a disbursement voucher row inside an active transaction via SELECT ... FOR UPDATE.
+     */
+    public function lockVoucherById(int $id): ?array {
+        $pdo = $this->getPdo();
+        if (!$pdo) {
+            return $this->getVoucherById($id);
+        }
+
+        $stmt = $pdo->prepare('SELECT * FROM `tr_disbursements` WHERE `id` = :id LIMIT 1 FOR UPDATE');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
+     * Compute reserved EDU funds from approved non-voucher-ceiling budget requests
+     * (and optionally other approved EDU vouchers when releasing a pending voucher).
+     */
+    public function getReservedEduAmount(int $excludeDvId = 0, bool $includeApprovedDvs = false): float {
+        $pdo = $this->getPdo();
+        if (!$pdo) {
+            return 0.0;
+        }
+
+        $reserved = 0.0;
+
+        try {
+            $budgetStmt = $pdo->query("
+                SELECT COALESCE(SUM(requested_amount), 0)
+                FROM `tr_budget_requests`
+                WHERE UPPER(COALESCE(fund_code, '')) = 'EDU'
+                  AND LOWER(COALESCE(status, '')) = 'approved'
+                  AND UPPER(COALESCE(department_code, '')) != 'EDUC'
+            ");
+            $reserved += (float) $budgetStmt->fetchColumn();
+        } catch (\Throwable $e) {
+            error_log('[TreasuryRepository::getReservedEduAmount] Budget check warning: ' . $e->getMessage());
+        }
+
+        if ($includeApprovedDvs) {
+            try {
+                $dvStmt = $pdo->prepare("
+                    SELECT COALESCE(SUM(amount), 0)
+                    FROM `tr_disbursements`
+                    WHERE UPPER(COALESCE(fund_code, fund_id, '')) = 'EDU'
+                      AND LOWER(COALESCE(status, '')) = 'approved'
+                      AND id != :exclude_id
+                ");
+                $dvStmt->execute(['exclude_id' => $excludeDvId]);
+                $reserved += (float) $dvStmt->fetchColumn();
+            } catch (\Throwable $e) {
+                error_log('[TreasuryRepository::getReservedEduAmount] DV check warning: ' . $e->getMessage());
+            }
+        }
+
+        return round(max(0.0, $reserved), 2);
     }
 
     /**
@@ -146,6 +237,30 @@ class TreasuryRepository {
     }
 
     /**
+     * Get voucher by external reference (e.g. Scholarship PAY-* batch code)
+     */
+    public function getVoucherByExternalReference(string $ref): ?array {
+        $ref = trim($ref);
+        if ($ref === '') {
+            return null;
+        }
+        $vouchers = $this->db->select('tr_disbursements', ['external_reference' => $ref]);
+        return $vouchers[0] ?? null;
+    }
+
+    /**
+     * Get voucher by DV number
+     */
+    public function getVoucherByDvNumber(string $dvNo): ?array {
+        $dvNo = trim($dvNo);
+        if ($dvNo === '') {
+            return null;
+        }
+        $vouchers = $this->db->select('tr_disbursements', ['dv_number' => $dvNo]);
+        return $vouchers[0] ?? null;
+    }
+
+    /**
      * Insert voucher
      */
     public function insertVoucher(array $data): int {
@@ -154,20 +269,33 @@ class TreasuryRepository {
     }
 
     /**
-     * Update voucher status
+     * Ensure tr_disbursements workflow status ENUM and rejection_reason column exist (once per request).
      */
-    public function updateVoucherStatus(int $id, string $status, array $extra = []): bool {
-        // Ensure the status ENUM includes all workflow values and rejection_reason column exists
+    public function ensureVoucherWorkflowColumns(): void {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
         try {
-            $pdo = $this->db->getPdo();
-            // Expand status ENUM to support full workflow
+            $pdo = $this->getPdo();
+            if (!$pdo) {
+                return;
+            }
             $pdo->exec("ALTER TABLE tr_disbursements MODIFY COLUMN status ENUM('pending','approved','rejected','disbursed') NOT NULL DEFAULT 'pending'");
-            // Add rejection_reason column if missing
             $cols = $this->getTableColumns('tr_disbursements');
-            if (!in_array('rejection_reason', $cols)) {
+            if (!in_array('rejection_reason', $cols, true)) {
                 $pdo->exec("ALTER TABLE tr_disbursements ADD COLUMN rejection_reason TEXT NULL");
             }
         } catch (\Throwable $e) {}
+    }
+
+    /**
+     * Update voucher status
+     */
+    public function updateVoucherStatus(int $id, string $status, array $extra = []): bool {
+        $this->ensureVoucherWorkflowColumns();
 
         $normalizedStatus = strtolower(trim($status));
         $data = array_merge(['status' => $normalizedStatus], $extra);

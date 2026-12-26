@@ -1,19 +1,29 @@
 function openModal(id) {
   const modal = document.getElementById(id);
-  if (!modal) return;
+  if (!modal || !modal.classList) return;
+  if (modal.dataset.modalState === 'open') return;
+  modal.dataset.modalState = 'open';
   modal.classList.remove('opacity-0', 'pointer-events-none');
   modal.classList.add('opacity-100', 'pointer-events-auto');
-  modal.querySelector('.transform').classList.remove('scale-95');
-  modal.querySelector('.transform').classList.add('scale-100');
+  const panel = modal.querySelector('.transform');
+  if (panel && panel.classList) {
+    panel.classList.remove('scale-95');
+    panel.classList.add('scale-100');
+  }
 }
 
 function closeModal(id) {
   const modal = document.getElementById(id);
-  if (!modal) return;
+  if (!modal || !modal.classList) return;
+  if (modal.dataset.modalState === 'closed') return;
+  modal.dataset.modalState = 'closed';
   modal.classList.remove('opacity-100', 'pointer-events-auto');
   modal.classList.add('opacity-0', 'pointer-events-none');
-  modal.querySelector('.transform').classList.remove('scale-100');
-  modal.querySelector('.transform').classList.add('scale-95');
+  const panel = modal.querySelector('.transform');
+  if (panel && panel.classList) {
+    panel.classList.remove('scale-100');
+    panel.classList.add('scale-95');
+  }
 }
 
 // Populate Admin Dropdown

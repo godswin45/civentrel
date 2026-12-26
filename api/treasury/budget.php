@@ -194,14 +194,22 @@ try {
                     }
                 }
 
+                $departmentCode = strtoupper(trim((string)($input['department_code'] ?? 'GEN')));
+                $fundId = strtoupper(trim((string)($input['fund_id'] ?? $input['fund_code'] ?? 'GF')));
+                $disbursementMode = ($fundId === 'EDU' || $departmentCode === 'EDUC')
+                    ? 'voucher_ceiling'
+                    : strtolower(trim((string)($input['disbursement_mode'] ?? 'direct_release')));
+
                 $result = $treasuryService->createBudgetRequest([
                     'department_name'  => trim($input['department_name']),
-                    'department_code'  => strtoupper(trim($input['department_code'] ?? 'GEN')),
+                    'department_code'  => $departmentCode,
                     'project_title'    => trim($input['project_title']),
                     'description'      => trim($input['description'] ?? ''),
                     'budget_type'      => $budgetType,
                     'requested_amount' => (float)$input['requested_amount'],
-                    'fund_id'          => strtoupper(trim($input['fund_id'] ?? 'GF')),
+                    'fund_id'          => $fundId,
+                    'fund_code'        => $fundId,
+                    'disbursement_mode'=> $disbursementMode,
                     'fiscal_year'      => (int)($input['fiscal_year'] ?? date('Y')),
                     'quarter'          => $input['quarter'] ?? 'Q' . ceil(date('n') / 3),
                     'requested_by'     => trim($input['requested_by'] ?? 'External API'),

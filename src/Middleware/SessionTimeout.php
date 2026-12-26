@@ -5,11 +5,13 @@ namespace App\Middleware;
 class SessionTimeout
 {
     private $timeoutDuration;
+    private $graceSeconds;
     private $basePath;
 
-    public function __construct($timeoutDuration = 1800, $basePath = '../')
+    public function __construct($timeoutDuration = 1800, $basePath = '../', $graceSeconds = 120)
     {
-        $this->timeoutDuration = $timeoutDuration;
+        $this->timeoutDuration = (int) $timeoutDuration;
+        $this->graceSeconds = max(0, (int) $graceSeconds);
 
         if (!empty($_SERVER['PHP_SELF'])) {
             $segments = array_values(array_filter(explode('/', $_SERVER['PHP_SELF']), 'strlen'));
@@ -23,24 +25,65 @@ class SessionTimeout
         $this->basePath = $basePath;
     }
 
+    /**
+     * Build a safe relative return path from the current request URI.
+     */
+    public static function getSafeReturnPath(): string
+    {
+        $uri = $_SERVER['REQUEST_URI'] ?? '';
+        if ($uri === '' || strpos($uri, "\r") !== false || strpos($uri, "\n") !== false) {
+            return '';
+        }
+
+        $parsed = parse_url($uri);
+        if ($parsed === false || isset($parsed['scheme']) || isset($parsed['host'])) {
+            return '';
+        }
+
+        $path = $parsed['path'] ?? '';
+        if ($path === '' || $path[0] !== '/' || strpos($path, '//') === 0) {
+            return '';
+        }
+
+        if (preg_match('#/(login|logout)\.php$#i', $path)) {
+            return '';
+        }
+
+        return isset($parsed['query']) && $parsed['query'] !== ''
+            ? $path . '?' . $parsed['query']
+            : $path;
+    }
+
     public function handle()
     {
         if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             session_start();
         }
 
-        if (isset($_SESSION['LAST_ACTIVITY']) && (time() - $_SESSION['LAST_ACTIVITY']) > $this->timeoutDuration) {
-            // Build absolute logout URL so it always resolves correctly regardless of page depth
-            $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-            // Find the app root (e.g. /civentrel/) by walking up to the project folder
-            $appRoot = '/';
-            if (preg_match('#^(/[^/]+/civentrel)/#', $scriptName, $m)) {
-                $appRoot = $m[1] . '/';
-            } elseif (preg_match('#^(/civentrel)/#', $scriptName, $m)) {
-                $appRoot = $m[1] . '/';
+        $effectiveLimit = $this->timeoutDuration + $this->graceSeconds;
+        if (isset($_SESSION['LAST_ACTIVITY']) && (time() - $_SESSION['LAST_ACTIVITY']) > $effectiveLimit) {
+            // Clear invalid session state
+            $_SESSION = [];
+            if (ini_get('session.use_cookies') && !headers_sent()) {
+                $params = session_get_cookie_params();
+                setcookie(
+                    session_name(),
+                    '',
+                    time() - 42000,
+                    $params['path'],
+                    $params['domain'],
+                    $params['secure'],
+                    $params['httponly']
+                );
             }
+            @session_destroy();
 
-            $logoutUrl = $appRoot . 'pages/logout.php';
+            $returnPath = self::getSafeReturnPath();
+            $query = ['reason' => 'timeout'];
+            if ($returnPath !== '') {
+                $query['redirect'] = $returnPath;
+            }
+            $loginUrl = $this->basePath . 'login.php?' . http_build_query($query);
 
             $isApi = (strpos($_SERVER['REQUEST_URI'] ?? '', '/api/') !== false) ||
                      (strpos($_SERVER['SCRIPT_NAME'] ?? '', '/api/') !== false) ||
@@ -53,12 +96,12 @@ class SessionTimeout
                 echo json_encode([
                     'status' => 'expired',
                     'message' => 'Session timed out due to inactivity',
-                    'redirect' => $logoutUrl
+                    'redirect' => $loginUrl,
                 ]);
                 exit;
             }
 
-            header('Location: ' . $logoutUrl);
+            header('Location: ' . $loginUrl);
             exit;
         }
 

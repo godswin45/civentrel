@@ -121,7 +121,7 @@ require_once __DIR__ . '/../src/bootstrap.php';
             <?php endif; ?>
            <div class="hidden sm:flex flex-col">
              <span class="text-xs font-bold text-slate-700 dark:text-slate-200 leading-none"><?php echo htmlspecialchars($headerUser['full_name']); ?></span>
-             <span class="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-wider"><?php echo htmlspecialchars($headerUser['role']); ?></span>
+             <span class="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-wider"><?php echo htmlspecialchars(str_ireplace(['EUDUCATION', 'EUDCATION', 'ADMINMISTRATOR'], ['EDUCATION', 'EDUCATION', 'ADMINISTRATOR'], $headerUser['role'] ?? '')); ?></span>
            </div>
            <i class="fa-solid fa-chevron-down text-[9px] text-slate-400"></i>
          </button>
@@ -139,7 +139,7 @@ require_once __DIR__ . '/../src/bootstrap.php';
              <?php endif; ?>
              <div class="flex flex-col overflow-hidden">
                <span class="font-bold text-slate-800 dark:text-white truncate"><?php echo htmlspecialchars($headerUser['full_name']); ?></span>
-               <span class="text-[9px] font-black text-slate-400 uppercase tracking-wider"><?php echo htmlspecialchars($headerUser['role']); ?></span>
+               <span class="text-[9px] font-black text-slate-400 uppercase tracking-wider"><?php echo htmlspecialchars(str_ireplace(['EUDUCATION', 'EUDCATION', 'ADMINMISTRATOR'], ['EDUCATION', 'EDUCATION', 'ADMINISTRATOR'], $headerUser['role'] ?? '')); ?></span>
              </div>
            </div>
            
@@ -183,6 +183,28 @@ require_once __DIR__ . '/../src/bootstrap.php';
           <a href="<?php echo $basePath ?? '../'; ?>pages/logout.php" class="flex-1 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl text-center transition focus:outline-none cursor-pointer shadow-xs">
             Yes, Sign Out
           </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Timeout / Expired Prompt Modal -->
+    <div id="sessionTimeoutModal" class="hidden fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 backdrop-blur-md transition-opacity opacity-0">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-sm p-6 transform scale-95 transition-transform duration-200 text-slate-800 dark:text-slate-100">
+        <div id="sessionTimeoutIconWrap" class="flex items-center justify-center w-12 h-12 mx-auto bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/50 rounded-full mb-4">
+          <i id="sessionTimeoutIcon" class="fa-solid fa-hourglass-end text-amber-600 dark:text-amber-400 text-xl"></i>
+        </div>
+        <h3 id="sessionTimeoutTitle" class="text-base font-black text-slate-900 dark:text-white text-center mb-1">Session Timed Out</h3>
+        <p id="sessionTimeoutMessage" class="text-xs text-slate-500 dark:text-slate-400 text-center mb-6 leading-relaxed">
+          Your session has been idle for 5 minutes. Stay signed in to keep working, or sign in again to re-authenticate.
+        </p>
+
+        <div class="flex gap-3">
+          <button type="button" id="btnTimeoutResumeSession" onclick="resumeSessionFromTimeout()" class="flex-1 px-4 py-2.5 bg-[#176B87] hover:bg-[#12556b] text-white font-bold text-xs rounded-xl transition focus:outline-none cursor-pointer shadow-xs">
+            Stay Signed In
+          </button>
+          <button type="button" id="btnTimeoutSignInAgain" onclick="redirectToTimeoutLogin()" class="flex-1 px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl text-center transition focus:outline-none cursor-pointer border border-slate-200 dark:border-slate-700">
+            Sign In Again
+          </button>
         </div>
       </div>
     </div>

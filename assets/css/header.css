@@ -46,6 +46,24 @@ html:not(.dark) aside#sidebar button.dropdown-btn:hover i {
   color: #176B87 !important;
 }
 
+/* Smooth Sidebar Accordion & Chevron Transitions */
+aside#sidebar [id$="Dropdown"] {
+  overflow: hidden;
+  transition: max-height 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: max-height, opacity;
+}
+
+aside#sidebar .dropdown-chevron {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  aside#sidebar [id$="Dropdown"],
+  aside#sidebar .dropdown-chevron {
+    transition: none !important;
+  }
+}
+
 /* Light Mode Card & Container Overrides */
 html:not(.dark) .role-metric-card,
 html:not(.dark) .user-metric-card {
